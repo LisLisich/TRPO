@@ -98,14 +98,12 @@ func TestAddTransaction_NegativeAmount_ReturnsAmountError(t *testing.T) {
 	if !errors.As(err, &amountError) {
 		t.Fatalf("expected *AmountError, got %v", err)
 	}
+	equal(t, len(checked[[]Transaction](t)(user.Transactions(user.Personal, Filter{}))), 0)
 	equal(t, amountError.Field, "Amount")
 	equal(t, amountError.Error(), "сумма должна быть больше нуля")
 }
 
 func TestCheckBudget_RemainingAtThreshold_NotifiesOnlyBelowTenPercent(t *testing.T) {
-	_, user, notifier := newFixture(t)
-	food := category(t, user, user.Personal, "Продукты", Expense)
-	checked[MonthlyBudget](t)(user.SetLimit(food.ID, november, 100000))
 	for _, test := range []struct {
 		name             string
 		spend, remaining Money
@@ -118,13 +116,21 @@ func TestCheckBudget_RemainingAtThreshold_NotifiesOnlyBelowTenPercent(t *testing
 		{"minus_0.01", 100001, -1, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			notifier.messages = nil
-			tx := operation(t, user, food, test.spend, "2026-11-15", "")
+			_, user, notifier := newFixture(t)
+			food := category(t, user, user.Personal, "Продукты", Expense)
+			checked[MonthlyBudget](t)(user.SetLimit(food.ID, november, 100000))
+			operation(t, user, food, test.spend, "2026-11-15", "")
 			status := checked[LimitStatus](t)(user.CheckBudget(food.ID, november))
+			equal(t, status.Spent, test.spend)
 			equal(t, status.Remaining, test.remaining)
 			equal(t, len(notifier.messages), test.notifications)
-			if err := user.DeleteTransaction(tx.ID); err != nil {
-				t.Fatal(err)
+			if test.notifications == 0 {
+				equal(t, status.Warning, "")
+			} else {
+				equal(t, notifier.messages[0], status.Warning)
+				if status.Warning == "" {
+					t.Fatal("ожидалось предупреждение о лимите")
+				}
 			}
 		})
 	}
